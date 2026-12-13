@@ -32,6 +32,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
   <p id="msg">Forming the nebula…</p>
   <div id="row">
     <button id="ar" hidden>View in your room</button>
+    <a id="ios" rel="ar" href="nebula.usdz" hidden style="pointer-events:auto;font-weight:600;font-size:17px;line-height:1;color:#0a0618;background:var(--acc);border-radius:999px;padding:15px 28px;min-height:48px;text-decoration:none;display:inline-flex;align-items:center;box-shadow:0 0 28px #7ef0ff88"><img alt="" width="1" height="1" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">View in your room</a>
     <button id="camBtn" class="alt">Camera mode</button>
     <a id="chrome" class="alt" hidden>Open in Chrome</a>
   </div>
@@ -243,6 +244,8 @@ function stopCam() {
 document.getElementById('camBtn').addEventListener('click', startCam);
 document.getElementById('exit').addEventListener('click', stopCam);
 document.getElementById('recenter').addEventListener('click', recenter);
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+if (isIOS) document.getElementById('ios').hidden = false;
 const chromeLink = document.getElementById('chrome');
 if (/Android/i.test(navigator.userAgent)) {
   chromeLink.href = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end';
@@ -287,7 +290,7 @@ async function checkAR() {
       return;
     }
   } catch (e) { /* blocked in this frame */ }
-  msg.textContent = previewText;
+  msg.textContent = isIOS ? 'Tap View in your room to place it with Apple AR, or try Camera mode.' : previewText;
 }
 arBtn.addEventListener('click', async () => {
   try {
