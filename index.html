@@ -14,16 +14,27 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 h1{margin:0;font-size:34px;line-height:1.05;font-weight:700;letter-spacing:.5px}
 #msg{margin:0;max-width:34em;color:var(--dim);font-size:15px}
 button{pointer-events:auto;font:600 17px/1 inherit;font-family:inherit;color:#0a0618;background:var(--acc);border:0;border-radius:999px;padding:15px 28px;min-height:48px;cursor:pointer;box-shadow:0 0 28px #7ef0ff88}
+[hidden]{display:none!important}
+#row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+button.alt,a.alt{pointer-events:auto;background:#ffffff1f;color:var(--ink);box-shadow:none;border:1px solid #ffffff55;font-weight:600;font-size:16px;line-height:1;font-family:inherit;border-radius:999px;padding:14px 22px;min-height:48px;text-decoration:none;display:inline-flex;align-items:center}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#camui{position:fixed;top:0;left:0;right:0;padding:calc(14px + env(safe-area-inset-top)) 14px 14px;display:none;justify-content:space-between;gap:10px}
 button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<video id="cam" playsinline muted></video>
 <canvas id="c"></canvas>
+<div id="camui"><button class="alt" id="exit">Exit</button><button class="alt" id="recenter">Re-center</button></div>
 <div id="ui">
   <h1>Nebula</h1>
   <p id="msg">Forming the nebula…</p>
-  <button id="ar" hidden>View in your room</button>
+  <div id="row">
+    <button id="ar" hidden>View in your room</button>
+    <button id="camBtn" class="alt">Camera mode</button>
+    <a id="chrome" class="alt" hidden>Open in Chrome</a>
+  </div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
@@ -183,6 +194,57 @@ window.addEventListener('resize', () => {
 });
 
 const tmp = new THREE.Vector2();
+// ---------- camera mode (no ARCore needed) ----------
+let camMode = false, placed = false, devQ = null, stream = null;
+const video = document.getElementById('cam'), camui = document.getElementById('camui'), ui = document.getElementById('ui');
+const zee = new THREE.Vector3(0, 0, 1), eul = new THREE.Euler(), q0 = new THREE.Quaternion(), q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+function onOrient(e) {
+  if (e.alpha == null) return;
+  const d = Math.PI / 180;
+  const orient = ((screen.orientation && screen.orientation.angle) || window.orientation || 0) * d;
+  const q = new THREE.Quaternion();
+  eul.set(e.beta * d, e.alpha * d, -e.gamma * d, 'YXZ');
+  q.setFromEuler(eul); q.multiply(q1); q.multiply(q0.setFromAxisAngle(zee, -orient));
+  if (!devQ) camera.quaternion.copy(q);
+  devQ = q;
+}
+function recenter() {
+  const f = new THREE.Vector3(0, 0, -1).applyQuaternion(devQ || camera.quaternion);
+  holder.position.copy(f.multiplyScalar(1.0));
+}
+async function startCam() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+  } catch (e) {
+    msg.textContent = 'Camera blocked: allow camera access for this site in Chrome settings, then try again.';
+    return;
+  }
+  video.srcObject = stream; video.style.display = 'block';
+  try { await video.play(); } catch (e) {}
+  camMode = true; placed = false; devQ = null;
+  camera.position.set(0, 0, 0); camera.quaternion.identity();
+  camera.fov = 62; camera.updateProjectionMatrix();
+  window.addEventListener('deviceorientation', onOrient);
+  ui.style.display = 'none'; camui.style.display = 'flex';
+  document.body.style.background = '#000';
+  setTimeout(() => { if (!devQ) { holder.position.set(0, 0, -1.0); placed = true; } }, 1500);
+}
+function stopCam() {
+  camMode = false;
+  window.removeEventListener('deviceorientation', onOrient);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  video.style.display = 'none'; camui.style.display = 'none'; ui.style.display = 'flex';
+  holder.position.set(0, 0, 0); camera.fov = 55; camera.updateProjectionMatrix();
+  document.body.style.background = '';
+}
+document.getElementById('camBtn').addEventListener('click', startCam);
+document.getElementById('exit').addEventListener('click', stopCam);
+document.getElementById('recenter').addEventListener('click', recenter);
+const chromeLink = document.getElementById('chrome');
+if (/Android/i.test(navigator.userAgent)) {
+  chromeLink.href = 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end';
+  chromeLink.hidden = false;
+}
 renderer.setAnimationLoop(t => {
   const s = t / 1000;
   mat.uniforms.uTime.value = s;
@@ -192,6 +254,14 @@ renderer.setAnimationLoop(t => {
     const bl = sess && sess.renderState.baseLayer;
     mat.uniforms.uViewH.value = bl ? bl.framebufferHeight : 1000;
     mat.uniforms.uGain.value = 1.7; mat.uniforms.uAK.value = 0.8;
+  } else if (camMode) {
+    if (devQ) {
+      camera.quaternion.slerp(devQ, 0.35);
+      if (!placed) { recenter(); placed = true; }
+    }
+    renderer.getDrawingBufferSize(tmp);
+    mat.uniforms.uViewH.value = tmp.y;
+    mat.uniforms.uGain.value = 1.25; mat.uniforms.uAK.value = 0.9;
   } else {
     if (!dragging) yaw += 0.0015;
     const dist = innerWidth < innerHeight ? 1.35 : 1.0;
@@ -205,11 +275,11 @@ renderer.setAnimationLoop(t => {
 });
 
 // ---------- AR ----------
-const previewText = 'AR isn’t available in this view. Open this page in Chrome on an Android phone to float it in your room. Drag to look around.';
+const previewText = 'Tap Camera mode to float it in your room, or drag to look around.';
 async function checkAR() {
   try {
     if (navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')) {
-      msg.textContent = 'It will float about a metre in front of you. Walk around it.';
+      msg.textContent = 'It floats about a metre in front of you. If AR won\u2019t start, try Camera mode.';
       arBtn.hidden = false;
       return;
     }
@@ -227,7 +297,7 @@ arBtn.addEventListener('click', async () => {
       document.getElementById('ui').style.visibility = 'visible';
     });
   } catch (e) {
-    msg.textContent = 'Couldn’t start AR: ' + (e && e.message ? e.message : e) + '. Make sure “Google Play Services for AR” is installed and camera access is allowed.';
+    msg.textContent = 'AR didn’t start here. Tap Open in Chrome, or use Camera mode, which works without Google AR.';
   }
 });
 checkAR();
