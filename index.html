@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AR nebula</title>
+<meta name="claude:search" content="A glowing 3D nebula made of tens of thousands of light particles in violet, magenta, teal and gold, slowly turning and twinkling. On an AR-capable Android phone in Chrome, a button places it floating in the air of your room through the camera; elsewhere it shows as a 3D preview you can drag to look around. A WebXR augmented-reality space cloud, like a hologram.">
+<style>
+:root{color-scheme:dark;--ink:#f1ecff;--dim:#b9aee0;--acc:#7ef0ff}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#05030c;color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#ui{position:fixed;left:0;right:0;bottom:0;padding:20px 20px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;background:linear-gradient(transparent,#05030ccc 45%);pointer-events:none}
+h1{margin:0;font-size:34px;line-height:1.05;font-weight:700;letter-spacing:.5px}
+#msg{margin:0;max-width:34em;color:var(--dim);font-size:15px}
+button{pointer-events:auto;font:600 17px/1 inherit;font-family:inherit;color:#0a0618;background:var(--acc);border:0;border-radius:999px;padding:15px 28px;min-height:48px;cursor:pointer;box-shadow:0 0 28px #7ef0ff88}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <h1>Nebula</h1>
+  <p id="msg">Forming the nebula…</p>
+  <button id="ar" hidden>View in your room</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const msg = document.getElementById('msg');
+const arBtn = document.getElementById('ar');
+if (!window.THREE) { msg.textContent = 'Could not load the 3D engine. Check your internet connection and reload.'; throw new Error('no three'); }
+
+// ---------- noise ----------
+function hash(x, y, z) {
+  let h = (x * 374761393 + y * 668265263 + z * 1274126177) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+function vnoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const fx = x - xi, fy = y - yi, fz = z - zi;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
+  const a = hash(xi, yi, zi), b = hash(xi + 1, yi, zi), c = hash(xi, yi + 1, zi), d = hash(xi + 1, yi + 1, zi);
+  const e = hash(xi, yi, zi + 1), f = hash(xi + 1, yi, zi + 1), g = hash(xi, yi + 1, zi + 1), h = hash(xi + 1, yi + 1, zi + 1);
+  const k0 = a + (b - a) * ux, k1 = c + (d - c) * ux, k2 = e + (f - e) * ux, k3 = g + (h - g) * ux;
+  const m0 = k0 + (k1 - k0) * uy, m1 = k2 + (k3 - k2) * uy;
+  return m0 + (m1 - m0) * uz;
+}
+function fbm(x, y, z, oct) {
+  let s = 0, amp = 0.5, n = 0;
+  for (let i = 0; i < oct; i++) {
+    s += amp * vnoise(x, y, z); n += amp;
+    x = x * 2.03 + 17.1; y = y * 2.03 - 9.3; z = z * 2.03 + 4.7; amp *= 0.5;
+  }
+  return s / n;
+}
+let sd = 1337;
+function rand() { sd |= 0; sd = sd + 0x6D2B79F5 | 0; let t = Math.imul(sd ^ sd >>> 15, 1 | sd); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// ---------- build particles ----------
+const P = [], C = [], S = [], SEED = [], SH = [], AL = [];
+function push(x, y, z, c, size, sharp, alpha) { P.push(x, y, z); C.push(c[0], c[1], c[2]); S.push(size); SEED.push(rand()); SH.push(sharp); AL.push(alpha); }
+
+const RAD = 0.36; // metres
+const violet = [0.45, 0.18, 1.0], magenta = [1.0, 0.22, 0.72], teal = [0.12, 0.85, 1.0], gold = [1.0, 0.68, 0.28], white = [1.0, 0.95, 1.0];
+const tilt = 0.5;
+function place(x, y, z) { // flatten, tilt
+  y *= 0.62;
+  const cy = Math.cos(tilt), sy = Math.sin(tilt);
+  return [x * RAD, (y * cy - z * sy) * RAD, (y * sy + z * cy) * RAD];
+}
+let gas = 0, tries = 0;
+while (gas < 30000 && tries < 900000) {
+  tries++;
+  const x = rand() * 2 - 1, y = rand() * 2 - 1, z = rand() * 2 - 1;
+  const r2 = x * x + y * y + z * z;
+  if (r2 > 1) continue;
+  const wx = fbm(x * 1.4 + 3, y * 1.4, z * 1.4, 3) - 0.5;
+  const wy = fbm(x * 1.4, y * 1.4 + 7, z * 1.4, 3) - 0.5;
+  const wz = fbm(x * 1.4, y * 1.4, z * 1.4 + 11, 3) - 0.5;
+  const qx = x + wx * 1.3, qy = y + wy * 1.3, qz = z + wz * 1.3;
+  const d = fbm(qx * 2.1, qy * 2.1, qz * 2.1, 5);
+  const dens = Math.pow(Math.max(0, d - 0.47) * 4.5, 1.6) * Math.exp(-r2 * 1.8) + 0.18 * Math.exp(-r2 * 16);
+  if (rand() > dens) continue;
+  const t = fbm(qx * 1.1 + 20, qy * 1.1, qz * 1.1, 3);
+  let c = t < 0.5 ? mix(violet, magenta, ss(0.36, 0.5, t)) : mix(magenta, teal, ss(0.5, 0.6, t));
+  const fil = 1 - Math.abs(2 * fbm(qx * 3 + 5, qy * 3, qz * 3, 4) - 1);
+  c = mix(c, gold, ss(0.86, 0.97, fil) * 0.85);
+  c = mix(c, white, Math.exp(-r2 * 22) * 0.6);
+  const [px, py, pz] = place(x, y, z);
+  push(px, py, pz, c, 0.007 + rand() * 0.016, 3.0, 0.085 + rand() * 0.06);
+  gas++;
+}
+for (let i = 0; i < 320; i++) { // soft haze
+  let x, y, z; do { x = rand() * 2 - 1; y = rand() * 2 - 1; z = rand() * 2 - 1; } while (x * x + y * y + z * z > 0.7);
+  const t = rand();
+  const [px, py, pz] = place(x, y, z);
+  push(px, py, pz, t < 0.45 ? violet : t < 0.8 ? magenta : teal, 0.10 + rand() * 0.14, 2.2, 0.02);
+}
+for (let i = 0; i < 1400; i++) { // stars
+  let x, y, z; do { x = rand() * 2 - 1; y = rand() * 2 - 1; z = rand() * 2 - 1; } while (x * x + y * y + z * z > 1);
+  const [px, py, pz] = place(x * 1.25, y * 1.6, z * 1.25);
+  push(px, py, pz, rand() < 0.7 ? white : [0.7, 0.85, 1.0], 0.003 + rand() * 0.006, 9.0, 0.9);
+}
+for (let i = 0; i < 14; i++) { // bright stars
+  let x, y, z; do { x = rand() * 2 - 1; y = rand() * 2 - 1; z = rand() * 2 - 1; } while (x * x + y * y + z * z > 0.6);
+  const [px, py, pz] = place(x, y, z);
+  push(px, py, pz, [0.85, 0.92, 1.0], 0.035 + rand() * 0.03, 14.0, 1.0);
+}
+
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+geo.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+geo.setAttribute('size', new THREE.Float32BufferAttribute(S, 1));
+geo.setAttribute('seed', new THREE.Float32BufferAttribute(SEED, 1));
+geo.setAttribute('sharp', new THREE.Float32BufferAttribute(SH, 1));
+geo.setAttribute('alpha', new THREE.Float32BufferAttribute(AL, 1));
+
+const mat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 }, uViewH: { value: 800 }, uGain: { value: 1 }, uAK: { value: 0.3 } },
+  vertexShader: `
+    attribute vec3 color; attribute float size; attribute float seed; attribute float sharp; attribute float alpha;
+    uniform float uTime; uniform float uViewH;
+    varying vec3 vColor; varying float vAlpha; varying float vSharp;
+    void main(){
+      vec3 p = position + 0.005 * vec3(sin(uTime*0.6 + seed*6.28), sin(uTime*0.5 + seed*12.0), cos(uTime*0.55 + seed*9.0));
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      float tw = 0.65 + 0.35 * sin(uTime * (1.0 + seed * 2.5) + seed * 40.0);
+      vAlpha = alpha * (sharp > 8.0 ? tw : 1.0);
+      vColor = color; vSharp = sharp;
+      gl_PointSize = clamp(size * projectionMatrix[1][1] * uViewH * 0.5 / max(-mv.z, 0.05), 1.0, 300.0);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    uniform float uGain; uniform float uAK;
+    varying vec3 vColor; varying float vAlpha; varying float vSharp;
+    void main(){
+      vec2 c = gl_PointCoord - 0.5; float d2 = dot(c, c) * 4.0;
+      if (d2 > 1.0) discard;
+      float a = exp(-d2 * vSharp) * (1.0 - d2) * vAlpha;
+      gl_FragColor = vec4(vColor * a * uGain, a * uAK);
+    }`,
+  transparent: true, depthWrite: false,
+  blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+  blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+  blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor
+});
+
+// ---------- scene ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(innerWidth, innerHeight, false);
+renderer.setClearColor(0x000000, 0);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local');
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.01, 50);
+const nebula = new THREE.Points(geo, mat);
+nebula.frustumCulled = false;
+const holder = new THREE.Group();
+holder.add(nebula);
+scene.add(holder);
+
+let yaw = 0.4, pitch = 0.25, dragging = false, lx = 0, ly = 0;
+canvas.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lx) * 0.006; pitch += (e.clientY - ly) * 0.006;
+  pitch = Math.max(-1.3, Math.min(1.3, pitch)); lx = e.clientX; ly = e.clientY;
+});
+canvas.addEventListener('pointerup', () => { dragging = false; });
+canvas.addEventListener('pointercancel', () => { dragging = false; });
+window.addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+});
+
+const tmp = new THREE.Vector2();
+renderer.setAnimationLoop(t => {
+  const s = t / 1000;
+  mat.uniforms.uTime.value = s;
+  nebula.rotation.y = s * 0.06;
+  if (renderer.xr.isPresenting) {
+    const sess = renderer.xr.getSession();
+    const bl = sess && sess.renderState.baseLayer;
+    mat.uniforms.uViewH.value = bl ? bl.framebufferHeight : 1000;
+    mat.uniforms.uGain.value = 1.7; mat.uniforms.uAK.value = 0.8;
+  } else {
+    if (!dragging) yaw += 0.0015;
+    const dist = innerWidth < innerHeight ? 1.35 : 1.0;
+    camera.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist);
+    camera.lookAt(0, -0.1, 0);
+    mat.uniforms.uGain.value = 1; mat.uniforms.uAK.value = 0.3;
+    renderer.getDrawingBufferSize(tmp);
+    mat.uniforms.uViewH.value = tmp.y;
+  }
+  renderer.render(scene, camera);
+});
+
+// ---------- AR ----------
+const previewText = 'AR isn’t available in this view. Open this page in Chrome on an Android phone to float it in your room. Drag to look around.';
+async function checkAR() {
+  try {
+    if (navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')) {
+      msg.textContent = 'It will float about a metre in front of you. Walk around it.';
+      arBtn.hidden = false;
+      return;
+    }
+  } catch (e) { /* blocked in this frame */ }
+  msg.textContent = previewText;
+}
+arBtn.addEventListener('click', async () => {
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures: ['local-floor'] });
+    holder.position.set(0, -0.05, -1.0);
+    await renderer.xr.setSession(session);
+    document.getElementById('ui').style.visibility = 'hidden';
+    session.addEventListener('end', () => {
+      holder.position.set(0, 0, 0);
+      document.getElementById('ui').style.visibility = 'visible';
+    });
+  } catch (e) {
+    msg.textContent = 'Couldn’t start AR: ' + (e && e.message ? e.message : e) + '. Make sure “Google Play Services for AR” is installed and camera access is allowed.';
+  }
+});
+checkAR();
+}
+</script>
+</body>
+</html>
