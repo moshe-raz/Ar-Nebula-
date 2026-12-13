@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>AR nebula</title>
+<!-- v4 -->
 <meta name="claude:search" content="A glowing 3D nebula made of tens of thousands of light particles in violet, magenta, teal and gold, slowly turning and twinkling. On an AR-capable Android phone in Chrome, a button places it floating in the air of your room through the camera; elsewhere it shows as a 3D preview you can drag to look around. A WebXR augmented-reality space cloud, like a hologram.">
 <style>
 :root{color-scheme:dark;--ink:#f1ecff;--dim:#b9aee0;--acc:#7ef0ff}
@@ -244,7 +245,7 @@ function stopCam() {
 document.getElementById('camBtn').addEventListener('click', startCam);
 document.getElementById('exit').addEventListener('click', stopCam);
 document.getElementById('recenter').addEventListener('click', recenter);
-const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || (!/Android/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 if (isIOS) document.getElementById('ios').hidden = false;
 const chromeLink = document.getElementById('chrome');
 if (/Android/i.test(navigator.userAgent)) {
